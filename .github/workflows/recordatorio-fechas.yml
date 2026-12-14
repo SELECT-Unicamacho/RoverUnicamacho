@@ -78,8 +78,8 @@ jobs:
 
               console.log(`Issue #${issue.number} (${menciones}) -> Target date: ${fechaStr} | Faltan: ${diffDias} días`);
 
-              // Avisa únicamente cuando falten exactamente 14 días o 3 días
-              if (diffDias === 14 || diffDias === 3) {
+              // Avisa únicamente cuando falten exactamente 13 días o 3 días
+              if (diffDias === 13 || diffDias === 3) {
                 await github.rest.issues.createComment({
                   owner: ORG,
                   repo: REPO,
