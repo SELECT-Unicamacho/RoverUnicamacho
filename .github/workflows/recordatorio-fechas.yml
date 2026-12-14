@@ -1,4 +1,4 @@
-name: Recordatorio de Fecha Objetivo
+name: Recordatorio de Fecha Objeivo
 
 on:
   schedule:
@@ -15,15 +15,15 @@ jobs:
         with:
           github-token: ${{ secrets.PROJECT_TOKEN }}
           script: |
-            const DIAS_ANTES = 3; // Cambia este número según la antelación que desees
-            const ORG = context.repo.owner;
-            const PROJECT_NUMBER = 1; // Reemplaza con el número de tu Project en la URL
+            const DIAS_ANTES = 3;
+            const ORG = 'SELECT-Unicamacho';
+            const PROJECT_NUMBER = 1; // <--- VERIFICA ESTE NÚMERO EN LA URL DE TU PROJECT
 
-            // Consulta GraphQL para obtener los ítems del Project y su campo "Target date"
             const query = `
               query($org: String!, $number: Int!) {
                 organization(login: $org) {
                   projectV2(number: $number) {
+                    title
                     items(first: 100) {
                       nodes {
                         content {
@@ -48,26 +48,47 @@ jobs:
             `;
 
             const res = await github.graphql(query, { org: ORG, number: PROJECT_NUMBER });
-            const items = res.organization.projectV2.items.nodes;
+            const project = res.organization?.projectV2;
+            
+            if (!project) {
+              core.setFailed(`No se encontró el Project #${PROJECT_NUMBER} en ${ORG}`);
+              return;
+            }
+
+            console.log(`Proyecto conectado: ${project.title} | Total ítems leídos: ${project.items.nodes.length}`);
 
             const hoy = new Date();
-            hoy.setHours(0, 0, 0, 0);
+            hoy.setUTCHours(0, 0, 0, 0);
 
-            for (const item of items) {
-              if (!item.content || item.content.state !== 'OPEN' || !item.fieldValueByName?.date) continue;
+            for (const item of project.items.nodes) {
+              if (!item.content || !item.content.number) continue;
 
-              const fechaObjetivo = new Date(item.fieldValueByName.date + 'T00:00:00');
+              const titulo = `#${item.content.number} (${item.content.title})`;
+              const fechaStr = item.fieldValueByName?.date;
+
+              if (item.content.state !== 'OPEN' || !fechaStr) {
+                console.log(`Omitido ${titulo} -> Estado: ${item.content.state}, Fecha: ${fechaStr || 'Sin fecha'}`);
+                continue;
+              }
+
+              const fechaObjetivo = new Date(fechaStr + 'T00:00:00Z');
               const diffDias = Math.round((fechaObjetivo - hoy) / (1000 * 60 * 60 * 24));
+              console.log(`Revisando ${titulo} -> Target date: ${fechaStr} | Faltan: ${diffDias} días`);
 
               if (diffDias === DIAS_ANTES) {
                 const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
-                if (!menciones) continue;
+                if (!menciones) {
+                  console.log(`  -> Sin usuarios asignados, no se comenta.`);
+                  continue;
+                }
 
                 await github.rest.issues.createComment({
                   owner: item.content.repository.owner.login,
                   repo: item.content.repository.name,
                   issue_number: item.content.number,
-                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${item.fieldValueByName.date}) vence en **${DIAS_ANTES} días**.`
+                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) vence en **${DIAS_ANTES} días**.`
                 });
+                console.log(`  -> ✅ Comentario publicado en ${titulo}`);
               }
             }
+
