@@ -36,7 +36,9 @@ jobs:
                           ... on IssueFieldDateValue {
                             value
                             field {
-                              name
+                              ... on IssueFieldDate {
+                                name
+                              }
                             }
                           }
                         }
@@ -76,17 +78,13 @@ jobs:
 
               console.log(`Issue #${issue.number} (${menciones}) -> Target date: ${fechaStr} | Faltan: ${diffDias} días`);
 
-              // Comenta si faltan menos de 2 días, 2 días o más de 2 días (todas las tareas asignadas con fecha)
-              if (diffDias <= 2 || diffDias > 2) {
-                const estadoTiempo = diffDias < 0
-                  ? `venció hace **${Math.abs(diffDias)} días**`
-                  : `vence en **${diffDias} días**`;
-
+              // Avisa únicamente cuando falten exactamente 14 días o 3 días
+              if (diffDias === 14 || diffDias === 3) {
                 await github.rest.issues.createComment({
                   owner: ORG,
                   repo: REPO,
                   issue_number: issue.number,
-                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) ${estadoTiempo}.`
+                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) vence en **${diffDias} días**.`
                 });
                 console.log(`✅ Comentario publicado en Issue #${issue.number}`);
               }
