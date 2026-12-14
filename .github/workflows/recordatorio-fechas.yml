@@ -15,7 +15,6 @@ jobs:
         with:
           github-token: ${{ secrets.PROJECT_TOKEN }}
           script: |
-            const DIAS_AVISO = new Array(14, 3); // Avisa cuando falten 14 días y 3 días
             const ORG = 'SELECT-Unicamacho';
             const PROJECT_NUMBER = 1;
 
@@ -53,24 +52,35 @@ jobs:
             hoy.setUTCHours(0, 0, 0, 0);
 
             for (const item of items) {
-              if (!item.content || item.content.state !== 'OPEN' || !item.fieldValueByName?.date) continue;
+              if (!item.content || item.content.state !== 'OPEN') continue;
 
-              const fechaStr = item.fieldValueByName.date;
+              const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
+              if (!menciones) {
+                console.log(`Issue #${item.content.number} -> Omitido (sin usuarios asignados).`);
+                continue;
+              }
+
+              const fechaStr = item.fieldValueByName?.date;
+              if (!fechaStr) {
+                console.log(`Issue #${item.content.number} -> No tiene Target date guardada en el Project.`);
+                continue;
+              }
+
               const fechaObjetivo = new Date(fechaStr + 'T00:00:00Z');
               const diffDias = Math.round((fechaObjetivo - hoy) / (1000 * 60 * 60 * 24));
 
-              console.log(`Issue #${item.content.number} -> Target date: ${fechaStr} | Faltan: ${diffDias} días`);
-
-              if (DIAS_AVISO.includes(diffDias)) {
-                const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
-                if (!menciones) continue;
+              // Comenta si faltan menos de 2 días, 2 días o más de 2 días (todas las tareas asignadas con fecha)
+              if (diffDias <= 2 || diffDias > 2) {
+                const estadoTiempo = diffDias < 0
+                  ? `venció hace **${Math.abs(diffDias)} días**`
+                  : `vence en **${diffDias} días**`;
 
                 await github.rest.issues.createComment({
                   owner: item.content.repository.owner.login,
                   repo: item.content.repository.name,
                   issue_number: item.content.number,
-                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) vence en **${diffDias} días**.`
+                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) ${estadoTiempo}.`
                 });
-                console.log(`✅ Comentario publicado en Issue #${item.content.number}`);
+                console.log(`✅ Comentario publicado en Issue #${item.content.number} (${fechaStr})`);
               }
             }
