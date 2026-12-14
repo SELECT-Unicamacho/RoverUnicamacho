@@ -15,9 +15,9 @@ jobs:
         with:
           github-token: ${{ secrets.PROJECT_TOKEN }}
           script: |
-            const DIAS_ANTES = 3;
+            const DIAS_AVISO =; // Avisa cuando falten 14 días y 3 días
             const ORG = 'SELECT-Unicamacho';
-            const PROJECT_NUMBER = 1; // <--- VERIFICA ESTE NÚMERO EN LA URL DE TU PROJECT
+            const PROJECT_NUMBER = 1;
 
             const query = `
               query($org: String!, $number: Int!) {
@@ -35,9 +35,16 @@ jobs:
                             assignees(first: 5) { nodes { login } }
                           }
                         }
-                        fieldValueByName(name: "Target date") {
-                          ... on ProjectV2ItemFieldDateValue {
-                            date
+                        fieldValues(first: 20) {
+                          nodes {
+                            ... on ProjectV2ItemFieldDateValue {
+                              date
+                              field {
+                                ... on ProjectV2FieldCommon {
+                                  name
+                                }
+                              }
+                            }
                           }
                         }
                       }
@@ -49,13 +56,11 @@ jobs:
 
             const res = await github.graphql(query, { org: ORG, number: PROJECT_NUMBER });
             const project = res.organization?.projectV2;
-            
+
             if (!project) {
               core.setFailed(`No se encontró el Project #${PROJECT_NUMBER} en ${ORG}`);
               return;
             }
-
-            console.log(`Proyecto conectado: ${project.title} | Total ítems leídos: ${project.items.nodes.length}`);
 
             const hoy = new Date();
             hoy.setUTCHours(0, 0, 0, 0);
@@ -64,18 +69,21 @@ jobs:
               if (!item.content || !item.content.number) continue;
 
               const titulo = `#${item.content.number} (${item.content.title})`;
-              const fechaStr = item.fieldValueByName?.date;
+              
+              // Busca cualquier campo de fecha asignado (priorizando el que contenga "Target")
+              const camposFecha = item.fieldValues.nodes.filter(f => f.date);
+              const campoObjetivo = camposFecha.find(f => f.field?.name?.toLowerCase().includes('target')) || camposFecha[0];
+              const fechaStr = campoObjetivo?.date;
 
               if (item.content.state !== 'OPEN' || !fechaStr) {
-                console.log(`Omitido ${titulo} -> Estado: ${item.content.state}, Fecha: ${fechaStr || 'Sin fecha'}`);
                 continue;
               }
 
               const fechaObjetivo = new Date(fechaStr + 'T00:00:00Z');
               const diffDias = Math.round((fechaObjetivo - hoy) / (1000 * 60 * 60 * 24));
-              console.log(`Revisando ${titulo} -> Target date: ${fechaStr} | Faltan: ${diffDias} días`);
+              console.log(`Revisando ${titulo} -> Campo: "${campoObjetivo.field?.name}" | Fecha: ${fechaStr} | Faltan: ${diffDias} días`);
 
-              if (diffDias === DIAS_ANTES) {
+              if (DIAS_AVISO.includes(diffDias)) {
                 const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
                 if (!menciones) {
                   console.log(`  -> Sin usuarios asignados, no se comenta.`);
@@ -86,9 +94,8 @@ jobs:
                   owner: item.content.repository.owner.login,
                   repo: item.content.repository.name,
                   issue_number: item.content.number,
-                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) vence en **${DIAS_ANTES} días**.`
+                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) vence en **${diffDias} días**.`
                 });
                 console.log(`  -> ✅ Comentario publicado en ${titulo}`);
               }
             }
-
