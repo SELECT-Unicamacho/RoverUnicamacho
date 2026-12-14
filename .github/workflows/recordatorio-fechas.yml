@@ -13,9 +13,9 @@ jobs:
       - name: Revisar fechas y comentar en Issues
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.PROJECT_TOKEN }}
+          github-token: ${{ secrets.PROJECT_TOKEN }}          
           script: |
-            const DIAS_AVISO = new Array(14, 3); // Avisa cuando falten 14 días y 3 días
+            const DIAS_AVISO = new Array(14, 3);
             const ORG = 'SELECT-Unicamacho';
             const PROJECT_NUMBER = 1;
 
@@ -23,7 +23,6 @@ jobs:
               query($org: String!, $number: Int!) {
                 organization(login: $org) {
                   projectV2(number: $number) {
-                    title
                     items(first: 100) {
                       nodes {
                         content {
@@ -39,11 +38,17 @@ jobs:
                           nodes {
                             ... on ProjectV2ItemFieldDateValue {
                               date
-                              field {
-                                ... on ProjectV2FieldCommon {
-                                  name
-                                }
-                              }
+                              field { ... on ProjectV2FieldCommon { name } }
+                            }
+                            ... on ProjectV2ItemFieldIterationValue {
+                              title
+                              startDate
+                              duration
+                              field { ... on ProjectV2FieldCommon { name } }
+                            }
+                            ... on ProjectV2ItemFieldTextValue {
+                              text
+                              field { ... on ProjectV2FieldCommon { name } }
                             }
                           }
                         }
@@ -55,40 +60,44 @@ jobs:
             `;
 
             const res = await github.graphql(query, { org: ORG, number: PROJECT_NUMBER });
-            const project = res.organization?.projectV2;
-
-            if (!project) {
-              core.setFailed(`No se encontró el Project #${PROJECT_NUMBER} en ${ORG}`);
-              return;
-            }
+            const items = res.organization.projectV2.items.nodes;
 
             const hoy = new Date();
             hoy.setUTCHours(0, 0, 0, 0);
 
-            for (const item of project.items.nodes) {
+            for (const item of items) {
               if (!item.content || !item.content.number) continue;
 
-              const titulo = `#${item.content.number} (${item.content.title})`;
-              
-              // Busca cualquier campo de fecha asignado (priorizando el que contenga "Target")
-              const camposFecha = item.fieldValues.nodes.filter(f => f.date);
-              const campoObjetivo = camposFecha.find(f => f.field?.name?.toLowerCase().includes('target')) || camposFecha.at(0);
-              const fechaStr = campoObjetivo?.date;
-
-              if (item.content.state !== 'OPEN' || !fechaStr) {
-                continue;
+              const titulo = `#${item.content.number}`;
+              if (item.content.number === 8) {
+                console.log('DATOS CRUDOS DEL ISSUE #8:', JSON.stringify(item.fieldValues.nodes));
               }
+
+              // Busca fecha en campo Date
+              const campoFecha = item.fieldValues.nodes.find(f => f.date && f.field?.name?.toLowerCase().includes('target')) 
+                              || item.fieldValues.nodes.find(f => f.date);
+              
+              let fechaStr = campoFecha?.date;
+
+              // Si no hay campo Date, revisa si es un Sprint (Iteration) y calcula su fecha fin
+              if (!fechaStr) {
+                const campoSprint = item.fieldValues.nodes.find(f => f.startDate && f.duration);
+                if (campoSprint) {
+                  const finSprint = new Date(campoSprint.startDate + 'T00:00:00Z');
+                  finSprint.setUTCDate(finSprint.getUTCDate() + campoSprint.duration);
+                  fechaStr = finSprint.toISOString().split('T').at(0);
+                }
+              }
+              console.log(`DEBUG ${titulo}:`, JSON.stringify(item.fieldValues.nodes));
+              if (item.content.state !== 'OPEN' || !fechaStr) continue;
 
               const fechaObjetivo = new Date(fechaStr + 'T00:00:00Z');
               const diffDias = Math.round((fechaObjetivo - hoy) / (1000 * 60 * 60 * 24));
-              console.log(`Revisando ${titulo} -> Campo: "${campoObjetivo.field?.name}" | Fecha: ${fechaStr} | Faltan: ${diffDias} días`);
+              console.log(`Revisando ${titulo} -> Fecha detectada: ${fechaStr} | Faltan: ${diffDias} días`);
 
               if (DIAS_AVISO.includes(diffDias)) {
                 const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
-                if (!menciones) {
-                  console.log(`  -> Sin usuarios asignados, no se comenta.`);
-                  continue;
-                }
+                if (!menciones) continue;
 
                 await github.rest.issues.createComment({
                   owner: item.content.repository.owner.login,
