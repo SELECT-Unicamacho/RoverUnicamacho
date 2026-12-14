@@ -16,26 +16,28 @@ jobs:
           github-token: ${{ secrets.PROJECT_TOKEN }}
           script: |
             const ORG = 'SELECT-Unicamacho';
-            const PROJECT_NUMBER = 1;
+            const REPO = 'RoverUnicamacho';
 
+            // Consulta directamente los Issues abiertos del repositorio y sus "Fields" de organización
             const query = `
-              query($org: String!, $number: Int!) {
-                organization(login: $org) {
-                  projectV2(number: $number) {
-                    items(first: 100) {
-                      nodes {
-                        content {
-                          ... on Issue {
-                            number
-                            title
-                            state
-                            repository { name owner { login } }
-                            assignees(first: 5) { nodes { login } }
-                          }
+              query($org: String!, $repo: String!) {
+                repository(owner: $org, name: $repo) {
+                  issues(first: 100, states: OPEN) {
+                    nodes {
+                      number
+                      title
+                      assignees(first: 5) {
+                        nodes {
+                          login
                         }
-                        fieldValueByName(name: "Target date") {
-                          ... on ProjectV2ItemFieldDateValue {
-                            date
+                      }
+                      issueFieldValues(first: 20) {
+                        nodes {
+                          ... on IssueFieldDateValue {
+                            value
+                            field {
+                              name
+                            }
                           }
                         }
                       }
@@ -45,29 +47,34 @@ jobs:
               }
             `;
 
-            const res = await github.graphql(query, { org: ORG, number: PROJECT_NUMBER });
-            const items = res.organization.projectV2.items.nodes;
+            const res = await github.graphql(query, { org: ORG, repo: REPO });
+            const issues = res.repository.issues.nodes;
 
             const hoy = new Date();
             hoy.setUTCHours(0, 0, 0, 0);
 
-            for (const item of items) {
-              if (!item.content || item.content.state !== 'OPEN') continue;
-
-              const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
+            for (const issue of issues) {
+              const menciones = issue.assignees.nodes.map(u => `@${u.login}`).join(' ');
               if (!menciones) {
-                console.log(`Issue #${item.content.number} -> Omitido (sin usuarios asignados).`);
+                console.log(`Issue #${issue.number} -> Omitido (sin usuarios asignados).`);
                 continue;
               }
 
-              const fechaStr = item.fieldValueByName?.date;
+              // Busca el campo "Target date" dentro de la sección Fields del Issue
+              const campoTarget = issue.issueFieldValues.nodes.find(
+                f => f.value && f.field?.name?.toLowerCase() === 'target date'
+              );
+
+              const fechaStr = campoTarget?.value;
               if (!fechaStr) {
-                console.log(`Issue #${item.content.number} -> No tiene Target date guardada en el Project.`);
+                console.log(`Issue #${issue.number} -> No tiene Target date en Fields.`);
                 continue;
               }
 
               const fechaObjetivo = new Date(fechaStr + 'T00:00:00Z');
               const diffDias = Math.round((fechaObjetivo - hoy) / (1000 * 60 * 60 * 24));
+
+              console.log(`Issue #${issue.number} (${menciones}) -> Target date: ${fechaStr} | Faltan: ${diffDias} días`);
 
               // Comenta si faltan menos de 2 días, 2 días o más de 2 días (todas las tareas asignadas con fecha)
               if (diffDias <= 2 || diffDias > 2) {
@@ -76,11 +83,11 @@ jobs:
                   : `vence en **${diffDias} días**`;
 
                 await github.rest.issues.createComment({
-                  owner: item.content.repository.owner.login,
-                  repo: item.content.repository.name,
-                  issue_number: item.content.number,
+                  owner: ORG,
+                  repo: REPO,
+                  issue_number: issue.number,
                   body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) ${estadoTiempo}.`
                 });
-                console.log(`✅ Comentario publicado en Issue #${item.content.number} (${fechaStr})`);
+                console.log(`✅ Comentario publicado en Issue #${issue.number}`);
               }
             }
