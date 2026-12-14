@@ -1,4 +1,4 @@
-name: Recordatorio de Fecha Objeivo
+name: Recordatorio de Fecha Objetivo
 
 on:
   schedule:
@@ -15,7 +15,7 @@ jobs:
         with:
           github-token: ${{ secrets.PROJECT_TOKEN }}
           script: |
-            const DIAS_AVISO =; // Avisa cuando falten 14 días y 3 días
+            const DIAS_AVISO = new Array(14, 3); // Avisa cuando falten 14 días y 3 días
             const ORG = 'SELECT-Unicamacho';
             const PROJECT_NUMBER = 1;
 
@@ -72,7 +72,7 @@ jobs:
               
               // Busca cualquier campo de fecha asignado (priorizando el que contenga "Target")
               const camposFecha = item.fieldValues.nodes.filter(f => f.date);
-              const campoObjetivo = camposFecha.find(f => f.field?.name?.toLowerCase().includes('target')) || camposFecha[0];
+              const campoObjetivo = camposFecha.find(f => f.field?.name?.toLowerCase().includes('target')) || camposFecha.at(0);
               const fechaStr = campoObjetivo?.date;
 
               if (item.content.state !== 'OPEN' || !fechaStr) {
@@ -99,4 +99,3 @@ jobs:
                 console.log(`  -> ✅ Comentario publicado en ${titulo}`);
               }
             }
-
