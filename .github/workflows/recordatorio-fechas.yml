@@ -15,7 +15,6 @@ jobs:
         with:
           github-token: ${{ secrets.PROJECT_TOKEN }}          
           script: |
-            const DIAS_AVISO = new Array(14, 3);
             const ORG = 'SELECT-Unicamacho';
             const PROJECT_NUMBER = 1;
 
@@ -23,33 +22,21 @@ jobs:
               query($org: String!, $number: Int!) {
                 organization(login: $org) {
                   projectV2(number: $number) {
-                    items(first: 100) {
+                    fields(first: 20) {
                       nodes {
-                        content {
-                          ... on Issue {
-                            number
-                            title
-                            state
-                            repository { name owner { login } }
-                            assignees(first: 5) { nodes { login } }
-                          }
+                        __typename
+                        ... on ProjectV2FieldCommon {
+                          name
+                          dataType
                         }
+                      }
+                    }
+                    items(first: 20) {
+                      nodes {
+                        content { ... on Issue { number } }
                         fieldValues(first: 20) {
                           nodes {
-                            ... on ProjectV2ItemFieldDateValue {
-                              date
-                              field { ... on ProjectV2FieldCommon { name } }
-                            }
-                            ... on ProjectV2ItemFieldIterationValue {
-                              title
-                              startDate
-                              duration
-                              field { ... on ProjectV2FieldCommon { name } }
-                            }
-                            ... on ProjectV2ItemFieldTextValue {
-                              text
-                              field { ... on ProjectV2FieldCommon { name } }
-                            }
+                            __typename
                           }
                         }
                       }
@@ -60,51 +47,6 @@ jobs:
             `;
 
             const res = await github.graphql(query, { org: ORG, number: PROJECT_NUMBER });
-            const items = res.organization.projectV2.items.nodes;
-
-            const hoy = new Date();
-            hoy.setUTCHours(0, 0, 0, 0);
-
-            for (const item of items) {
-              if (!item.content || !item.content.number) continue;
-
-              const titulo = `#${item.content.number}`;
-              if (item.content.number === 8) {
-                console.log('DATOS CRUDOS DEL ISSUE #8:', JSON.stringify(item.fieldValues.nodes));
-              }
-
-              // Busca fecha en campo Date
-              const campoFecha = item.fieldValues.nodes.find(f => f.date && f.field?.name?.toLowerCase().includes('target')) 
-                              || item.fieldValues.nodes.find(f => f.date);
-              
-              let fechaStr = campoFecha?.date;
-
-              // Si no hay campo Date, revisa si es un Sprint (Iteration) y calcula su fecha fin
-              if (!fechaStr) {
-                const campoSprint = item.fieldValues.nodes.find(f => f.startDate && f.duration);
-                if (campoSprint) {
-                  const finSprint = new Date(campoSprint.startDate + 'T00:00:00Z');
-                  finSprint.setUTCDate(finSprint.getUTCDate() + campoSprint.duration);
-                  fechaStr = finSprint.toISOString().split('T').at(0);
-                }
-              }
-              console.log(`DEBUG ${titulo}:`, JSON.stringify(item.fieldValues.nodes));
-              if (item.content.state !== 'OPEN' || !fechaStr) continue;
-
-              const fechaObjetivo = new Date(fechaStr + 'T00:00:00Z');
-              const diffDias = Math.round((fechaObjetivo - hoy) / (1000 * 60 * 60 * 24));
-              console.log(`Revisando ${titulo} -> Fecha detectada: ${fechaStr} | Faltan: ${diffDias} días`);
-
-              if (DIAS_AVISO.includes(diffDias)) {
-                const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
-                if (!menciones) continue;
-
-                await github.rest.issues.createComment({
-                  owner: item.content.repository.owner.login,
-                  repo: item.content.repository.name,
-                  issue_number: item.content.number,
-                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${fechaStr}) vence en **${diffDias} días**.`
-                });
-                console.log(`  -> ✅ Comentario publicado en ${titulo}`);
-              }
-            }
+            console.log('COLUMNAS DEL PROYECTO:', JSON.stringify(res.organization.projectV2.fields.nodes));
+            const item8 = res.organization.projectV2.items.nodes.find(i => i.content?.number === 8);
+            console.log('TIPOS EN ISSUE #8:', JSON.stringify(item8?.fieldValues.nodes));
