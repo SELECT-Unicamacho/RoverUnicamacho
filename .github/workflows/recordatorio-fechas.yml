@@ -1,0 +1,73 @@
+name: Recordatorio de Fecha Objetivo
+
+on:
+  schedule:
+    # Se ejecuta todos los días a las 13:00 UTC (8:00 AM hora Colombia)
+    - cron: '0 13 * * *'
+  workflow_dispatch: # Permite ejecutarlo manualmente para probar
+
+jobs:
+  verificar-fechas:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Revisar fechas y comentar en Issues
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.PROJECT_TOKEN }}
+          script: |
+            const DIAS_ANTES = 3; // Cambia este número según la antelación que desees
+            const ORG = context.repo.owner;
+            const PROJECT_NUMBER = 1; // Reemplaza con el número de tu Project en la URL
+
+            // Consulta GraphQL para obtener los ítems del Project y su campo "Target date"
+            const query = `
+              query($org: String!, $number: Int!) {
+                organization(login: $org) {
+                  projectV2(number: $number) {
+                    items(first: 100) {
+                      nodes {
+                        content {
+                          ... on Issue {
+                            number
+                            title
+                            state
+                            repository { name owner { login } }
+                            assignees(first: 5) { nodes { login } }
+                          }
+                        }
+                        fieldValueByName(name: "Target date") {
+                          ... on ProjectV2ItemFieldDateValue {
+                            date
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            `;
+
+            const res = await github.graphql(query, { org: ORG, number: PROJECT_NUMBER });
+            const items = res.organization.projectV2.items.nodes;
+
+            const hoy = new Date();
+            hoy.setHours(0, 0, 0, 0);
+
+            for (const item of items) {
+              if (!item.content || item.content.state !== 'OPEN' || !item.fieldValueByName?.date) continue;
+
+              const fechaObjetivo = new Date(item.fieldValueByName.date + 'T00:00:00');
+              const diffDias = Math.round((fechaObjetivo - hoy) / (1000 * 60 * 60 * 24));
+
+              if (diffDias === DIAS_ANTES) {
+                const menciones = item.content.assignees.nodes.map(u => `@${u.login}`).join(' ');
+                if (!menciones) continue;
+
+                await github.rest.issues.createComment({
+                  owner: item.content.repository.owner.login,
+                  repo: item.content.repository.name,
+                  issue_number: item.content.number,
+                  body: `⏰ **Recordatorio:** ${menciones}, la fecha objetivo de esta tarea (${item.fieldValueByName.date}) vence en **${DIAS_ANTES} días**.`
+                });
+              }
+            }
