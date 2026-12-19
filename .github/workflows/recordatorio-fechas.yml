@@ -18,7 +18,6 @@ jobs:
             const ORG = 'SELECT-Unicamacho';
             const REPO = 'RoverUnicamacho';
 
-            // Consulta directamente los Issues abiertos del repositorio y sus "Fields" de organización
             const query = `
               query($org: String!, $repo: String!) {
                 repository(owner: $org, name: $repo) {
@@ -26,7 +25,7 @@ jobs:
                     nodes {
                       number
                       title
-                      assignees(first: 5) {
+                      assignees(first: 20) {
                         nodes {
                           login
                         }
@@ -62,7 +61,6 @@ jobs:
                 continue;
               }
 
-              // Busca el campo "Target date" dentro de la sección Fields del Issue
               const campoTarget = issue.issueFieldValues.nodes.find(
                 f => f.value && f.field?.name?.toLowerCase() === 'target date'
               );
@@ -78,8 +76,8 @@ jobs:
 
               console.log(`Issue #${issue.number} (${menciones}) -> Target date: ${fechaStr} | Faltan: ${diffDias} días`);
 
-              // Avisa únicamente cuando falten exactamente 14 días o 3 días
-              if (diffDias === 14 || diffDias === 3) {
+              // Avisa cuando falten exactamente 14, 9 o 3 días
+              if (diffDias === 14 || diffDias === 9 || diffDias === 3) {
                 await github.rest.issues.createComment({
                   owner: ORG,
                   repo: REPO,
